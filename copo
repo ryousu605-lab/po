@@ -1,0 +1,183 @@
+# Google Colab用 LaTeX PDF作成スクリプトの骨組み
+
+import subprocess
+from pathlib import Path
+
+try:
+    from google.colab import files
+    IN_COLAB = True
+except ImportError:
+    IN_COLAB = False
+
+
+# ========================================
+# 1. 環境セットアップ
+# ========================================
+def install_latex_environment():
+    """日本語LaTeX環境をインストール（初回のみ実行）"""
+    print("LaTeX環境をインストール中...")
+    subprocess.run(["apt-get", "update"], stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([
+        "apt-get", "install", "-y",
+        "texlive-lang-japanese",
+        "texlive-latex-extra"
+    ], stdout=subprocess.DEVNULL, check=True)
+    print("✓ インストール完了")
+
+
+def check_latex_installation():
+    """必要なコマンドが利用可能か確認"""
+    for cmd in ["platex", "dvipdfmx"]:
+        try:
+            subprocess.run([cmd, "--version"], 
+                         stdout=subprocess.DEVNULL, 
+                         stderr=subprocess.DEVNULL, 
+                         check=True)
+        except FileNotFoundError:
+            return False
+    return True
+
+
+# ========================================
+# 2. LaTeXソース定義
+# ========================================
+def get_latex_source():
+    """生成したいLaTeX文書のソースコードを返す
+    
+    ここを編集して内容を変更する
+    """
+    return r"""
+\documentclass[a4paper,11pt]{jsarticle}
+\usepackage[dvipdfmx]{graphicx}
+\usepackage{amsmath, amssymb}
+\usepackage{geometry}
+\geometry{top=25mm, bottom=25mm, left=25mm, right=25mm}
+
+\title{\textbf{タイトル}}
+\author{著者名}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{セクション1}
+ここに本文を書く。
+
+数式の例：
+\[ E = mc^2 \]
+
+\section{セクション2}
+別のセクション。
+
+\end{document}
+"""
+
+
+# ========================================
+# 3. コンパイル処理
+# ========================================
+def compile_latex(tex_file: Path) -> bool:
+    """LaTeXファイルをPDFにコンパイル
+    
+    platex → dvipdfmx の2段階処理
+    """
+    print("PDFを作成中...")
+    
+    # ステップ1: platex でコンパイル（.tex → .dvi）
+    result = subprocess.run(
+        ["platex", "-interaction=nonstopmode", "-kanji=utf8", str(tex_file)],
+        capture_output=True,
+        text=True
+    )
+    if result.returncode != 0:
+        print("✗ コンパイルエラー:")
+        print(result.stdout[-1000:])  # 最後の1000文字を表示
+        return False
+    
+    # ステップ2: dvipdfmx でPDF変換（.dvi → .pdf）
+    dvi_file = tex_file.with_suffix(".dvi")
+    result = subprocess.run(
+        ["dvipdfmx", str(dvi_file)],
+        capture_output=True,
+        text=True
+    )
+    if result.returncode != 0:
+        print("✗ PDF変換エラー:")
+        print(result.stdout)
+        return False
+    
+    print("✓ PDF作成完了")
+    return True
+
+
+def cleanup_temp_files(tex_file: Path):
+    """コンパイル時の一時ファイルを削除"""
+    for ext in [".aux", ".log", ".dvi"]:
+        temp_file = tex_file.with_suffix(ext)
+        if temp_file.exists():
+            temp_file.unlink()
+
+
+# ========================================
+# 4. メイン処理
+# ========================================
+def main():
+    """メインの実行フロー"""
+    
+    # 環境チェック・インストール
+    if IN_COLAB and not check_latex_installation():
+        install_latex_environment()
+    
+    # ファイル名を設定
+    tex_file = Path("document.tex")
+    pdf_file = tex_file.with_suffix(".pdf")
+    
+    # LaTeXソースを書き出し
+    with open(tex_file, "w", encoding="utf-8") as f:
+        f.write(get_latex_source())
+    print(f"✓ {tex_file} 作成完了")
+    
+    # コンパイル
+    if not compile_latex(tex_file):
+        print("PDFの作成に失敗しました")
+        return
+    
+    # 一時ファイル削除
+    cleanup_temp_files(tex_file)
+    
+    # 結果の処理
+    if pdf_file.exists():
+        print(f"✓ {pdf_file} 作成成功")
+        if IN_COLAB:
+            files.download(str(pdf_file))
+        else:
+            print(f"保存場所: {pdf_file.absolute()}")
+
+
+# ========================================
+# 実行
+# ========================================
+if __name__ == "__main__":
+    main()
+
+
+# ========================================
+# カスタマイズのポイント
+# ========================================
+"""
+1. get_latex_source() 関数
+   → LaTeX文書の内容を変更する
+
+2. ファイル名
+   → main() 内の tex_file = Path("document.tex") を変更
+
+3. コンパイルオプション
+   → compile_latex() 内の platex のオプションを追加/変更
+
+4. パッケージ追加
+   → install_latex_environment() にパッケージを追加
+   例: "texlive-science" など
+
+5. エラー処理
+   → 各関数に try-except を追加してより詳細な処理を実装
+"""
